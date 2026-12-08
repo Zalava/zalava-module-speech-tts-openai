@@ -1,0 +1,86 @@
+schemaVersion: 1
+modules:
+  - moduleId: zalava-module-speech-tts-openai
+    version: 0.1.0-alpha.1
+    displayName: OpenAI-Compatible Speech Synthesis
+    description: Bounded streaming text-to-speech synthesis targeting OpenAI-compatible /v1/audio/speech endpoints (OpenAI Cloud or local Speaches).
+    supportUrl: https://github.com/Zalava/zalava-module-speech-tts-openai
+    artifact:
+      groupId: org.zalava.modules
+      artifactId: zalava-module-speech-tts-openai
+      version: 0.1.0-alpha.1
+    source:
+      repository: https://github.com/Zalava/zalava-module-speech-tts-openai.git
+      license: Apache-2.0
+    build:
+      command: ["./gradlew", "check"]
+      verificationCommand: ["./gradlew", "test"]
+    compatibility:
+      zalavaRuntime: ">=1.0.0 <2.0.0"
+    configurationSchema:
+      type: object
+      additionalProperties: false
+      properties:
+        services:
+          type: object
+          title: Speech synthesis settings
+          description: Configure an OpenAI-compatible /audio/speech endpoint (OpenAI Cloud or a local loopback server such as Speaches).
+          additionalProperties: false
+          properties:
+            baseUrl:
+              type: string
+              format: uri
+              title: API base URL
+              description: Base URL ending before /audio/speech (HTTPS required for remote hosts; HTTP allowed only for loopback).
+              default: https://api.openai.com/v1
+            apiKeyRef:
+              type: string
+              x-secret-reference: true
+              title: API key reference
+              description: Host-managed secret reference for the Bearer API key. Optional for unauthenticated local loopback servers.
+            model:
+              type: string
+              title: Synthesis model
+              description: Model identifier passed to /audio/speech.
+              default: gpt-4o-mini-tts
+            voice:
+              type: string
+              title: Voice name
+              description: Voice identifier passed to /audio/speech.
+              default: coral
+            instructions:
+              type: string
+              title: Speaking instructions
+              description: Optional prosody/accent instructions for gpt-4o-mini-tts. Leave blank to omit for models that do not accept instructions.
+              default: Habla en español de España de forma natural, cercana y concisa.
+            speed:
+              type: number
+              minimum: 0.25
+              maximum: 4.0
+              title: Speaking speed
+              description: Optional speaking speed multiplier between 0.25 and 4.0.
+            chunkSizeBytes:
+              type: integer
+              minimum: 512
+              maximum: 65536
+              title: Streaming chunk size (bytes)
+              description: Maximum byte size of each chunk returned by nextChunk().
+              default: 4096
+            maxBytes:
+              type: integer
+              minimum: 1
+              maximum: 26214400
+              title: Maximum audio size (bytes)
+              description: Upper bound on synthesized audio bytes per session (default 10 MiB, maximum 25 MiB).
+              default: 10485760
+    factories:
+      - factoryId: services
+        providerType: speech-synthesis
+    services:
+      provided:
+        - serviceId: speech-synthesis
+          contractVersion: "1"
+      required: []
+    operations: []
+    security:
+      permissions: [network]
