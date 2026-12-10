@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "moduleId": "zalava-module-speech-tts-openai",
+  "releases": [
+    {
+      "version": "0.1.0-alpha.1",
+      "releaseTag": "v0.1.0-alpha.1",
+      "artifact": {
+        "groupId": "org.zalava.modules",
+        "artifactId": "zalava-module-speech-tts-openai",
+        "version": "0.1.0-alpha.1",
+        "sha256": "618f735db19b1c3fffe096847ca89c54d60fd761b37189982d3611381328a871",
+        "type": "github-release-assets",
+        "repositoryUri": "https://github.com/Zalava/zalava-module-speech-tts-openai",
+        "releaseTag": "v0.1.0-alpha.1",
+        "assetName": "zalava-module-speech-tts-openai-0.1.0-alpha.1.jar"
+      },
+      "artifactBundle": false,
+      "source": {
+        "repository": "https://github.com/Zalava/zalava-module-speech-tts-openai.git",
+        "revision": "b22e1a443f00a93f84a21cf0b6322601e10ec4d8",
+        "license": "Apache-2.0"
+      },
+      "compatibility": {
+        "zalavaRuntime": ">=1.0.0 <2.0.0"
+      },
+      "security": {
+        "permissions": [
+          "network"
+        ]
+      }
+    }
+  ]
+}
