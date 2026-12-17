@@ -110,6 +110,21 @@ class OpenAiSpeechSynthesisUnitTest {
     assertThat(stringValues.chunkSizeBytes()).isEqualTo(1024);
     assertThat(stringValues.maxBytes()).isEqualTo(8192L);
     assertThat(stringValues.instructions()).isEmpty();
+    assertThat(
+            OpenAiSpeechSynthesisConfiguration.from(
+                    context(Map.of("language", "es"), key -> Optional.empty()))
+                .instructions())
+        .contains(OpenAiSpeechSynthesisConfiguration.SPANISH_INSTRUCTIONS);
+    assertThat(
+            OpenAiSpeechSynthesisConfiguration.from(
+                    context(Map.of("language", "fr"), key -> Optional.empty()))
+                .instructions())
+        .contains("Speak clearly, naturally, and concisely in language fr.");
+    assertThatThrownBy(
+            () ->
+                OpenAiSpeechSynthesisConfiguration.from(
+                    context(Map.of("language", "spanish"), key -> Optional.empty())))
+        .isInstanceOf(SpeechException.ConfigurationException.class);
 
     assertThatThrownBy(
             () ->

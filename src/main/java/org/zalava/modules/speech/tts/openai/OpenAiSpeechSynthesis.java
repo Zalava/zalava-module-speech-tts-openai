@@ -11,6 +11,7 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
@@ -38,6 +39,9 @@ final class OpenAiSpeechSynthesis implements SpeechSynthesis, AutoCloseable {
   private static final String FIELD_INSTRUCTIONS = "instructions";
   private static final String FIELD_SPEED = "speed";
   private static final Duration DEFAULT_CONNECT_TIMEOUT = Duration.ofSeconds(10);
+  private static final long RETRY_MIN_REMAINING_NANOS = Duration.ofMillis(600).toNanos();
+  private static final long RETRY_BACKOFF_MILLIS = 150L;
+  private static final Set<Integer> RETRYABLE_STATUSES = Set.of(429, 502, 503, 504);
 
   private final OpenAiSpeechSynthesisConfiguration configuration;
   private final SpeechCapabilities capabilities;
@@ -110,9 +114,10 @@ final class OpenAiSpeechSynthesis implements SpeechSynthesis, AutoCloseable {
 
     private final Request request;
     private final long deadlineNanos;
-    private final CompletableFuture<HttpResponse<InputStream>> responseFuture;
+    private final HttpRequest httpRequest;
     private final Object stateLock = new Object();
 
+    private CompletableFuture<HttpResponse<InputStream>> responseFuture;
     private InputStream audioStream;
     private boolean streamOpened;
     private boolean streamExhausted;
@@ -132,8 +137,9 @@ final class OpenAiSpeechSynthesis implements SpeechSynthesis, AutoCloseable {
       configuration
           .apiKey()
           .ifPresent(key -> builder.header(HEADER_AUTHORIZATION, BEARER_PREFIX + key));
+      this.httpRequest = builder.build();
       this.responseFuture =
-          httpClient.sendAsync(builder.build(), HttpResponse.BodyHandlers.ofInputStream());
+          httpClient.sendAsync(httpRequest, HttpResponse.BodyHandlers.ofInputStream());
     }
 
     @Override
@@ -193,6 +199,7 @@ final class OpenAiSpeechSynthesis implements SpeechSynthesis, AutoCloseable {
     @Override
     public void cancel() {
       InputStream toClose;
+      CompletableFuture<HttpResponse<InputStream>> futureToCancel;
       synchronized (stateLock) {
         if (sessionClosed) {
           throw new SpeechException.ClosedSessionException("Synthesis session is closed");
@@ -200,25 +207,29 @@ final class OpenAiSpeechSynthesis implements SpeechSynthesis, AutoCloseable {
         cancelled = true;
         toClose = audioStream;
         audioStream = null;
+        futureToCancel = responseFuture;
       }
-      responseFuture.cancel(true);
+      futureToCancel.cancel(true);
       closeQuietly(toClose);
     }
 
     @Override
     public void close() {
       InputStream toClose;
+      CompletableFuture<HttpResponse<InputStream>> futureToCancel;
       synchronized (stateLock) {
         sessionClosed = true;
         toClose = audioStream;
         audioStream = null;
+        futureToCancel = responseFuture;
       }
-      responseFuture.cancel(true);
+      futureToCancel.cancel(true);
       closeQuietly(toClose);
     }
 
     private InputStream ensureAudioStream() {
       long remainingNanos;
+      CompletableFuture<HttpResponse<InputStream>> currentFuture;
       synchronized (stateLock) {
         ensureActive();
         if (streamExhausted) {
@@ -228,21 +239,9 @@ final class OpenAiSpeechSynthesis implements SpeechSynthesis, AutoCloseable {
           return audioStream;
         }
         remainingNanos = remainingDeadlineNanos();
+        currentFuture = responseFuture;
       }
-      HttpResponse<InputStream> response = awaitResponse(remainingNanos);
-      int status = response.statusCode();
-      if (status < 200 || status >= 300) {
-        closeQuietly(response.body());
-        if (status == 401 || status == 403) {
-          throw new SpeechException.ConfigurationException(
-              "Speech synthesis authentication failed with HTTP " + status);
-        }
-        if (status == 413) {
-          throw new SpeechException.LimitExceededException(
-              "Speech synthesis request was rejected as too large (HTTP 413)");
-        }
-        throw new SpeechException("Speech synthesis endpoint failed with HTTP " + status);
-      }
+      HttpResponse<InputStream> response = awaitResponseWithRetry(currentFuture, remainingNanos);
       synchronized (stateLock) {
         if (sessionClosed || cancelled) {
           closeQuietly(response.body());
@@ -254,17 +253,82 @@ final class OpenAiSpeechSynthesis implements SpeechSynthesis, AutoCloseable {
       }
     }
 
-    private HttpResponse<InputStream> awaitResponse(long remainingNanos) {
+    private HttpResponse<InputStream> awaitResponseWithRetry(
+        CompletableFuture<HttpResponse<InputStream>> initialFuture, long initialRemainingNanos) {
+      CompletableFuture<HttpResponse<InputStream>> currentFuture = initialFuture;
+      long remainingNanos = initialRemainingNanos;
+      for (int attempt = 0; ; attempt++) {
+        try {
+          HttpResponse<InputStream> response = awaitResponse(currentFuture, remainingNanos);
+          int status = response.statusCode();
+          if (status >= 200 && status < 300) {
+            return response;
+          }
+          closeQuietly(response.body());
+          if (attempt == 0 && RETRYABLE_STATUSES.contains(status) && prepareRetry()) {
+            currentFuture = reissueRequest();
+            remainingNanos = remainingDeadlineNanos();
+            continue;
+          }
+          if (status == 401 || status == 403) {
+            throw new SpeechException.ConfigurationException(
+                "Speech synthesis authentication failed with HTTP " + status);
+          }
+          if (status == 413) {
+            throw new SpeechException.LimitExceededException(
+                "Speech synthesis request was rejected as too large (HTTP 413)");
+          }
+          throw new SpeechException("Speech synthesis endpoint failed with HTTP " + status);
+        } catch (SpeechException exception) {
+          if (attempt == 0
+              && exception.getCause() instanceof IOException
+              && !(exception instanceof SpeechException.DeadlineExceededException)
+              && prepareRetry()) {
+            currentFuture = reissueRequest();
+            remainingNanos = remainingDeadlineNanos();
+            continue;
+          }
+          throw exception;
+        }
+      }
+    }
+
+    private CompletableFuture<HttpResponse<InputStream>> reissueRequest() {
+      synchronized (stateLock) {
+        ensureActive();
+        CompletableFuture<HttpResponse<InputStream>> nextFuture =
+            httpClient.sendAsync(httpRequest, HttpResponse.BodyHandlers.ofInputStream());
+        responseFuture = nextFuture;
+        return nextFuture;
+      }
+    }
+
+    private boolean prepareRetry() {
+      long remaining = deadlineNanos - System.nanoTime();
+      if (isCancelledOrClosed() || remaining <= RETRY_MIN_REMAINING_NANOS) {
+        return false;
+      }
       try {
-        return responseFuture.get(remainingNanos, TimeUnit.NANOSECONDS);
+        Thread.sleep(Math.min(RETRY_BACKOFF_MILLIS, TimeUnit.NANOSECONDS.toMillis(remaining) / 4));
+      } catch (InterruptedException interrupted) {
+        Thread.currentThread().interrupt();
+        throw new SpeechException("Synthesis request retry was interrupted", interrupted);
+      }
+      return !isCancelledOrClosed();
+    }
+
+    private HttpResponse<InputStream> awaitResponse(
+        CompletableFuture<HttpResponse<InputStream>> future, long remainingNanos) {
+      try {
+        return future.get(remainingNanos, TimeUnit.NANOSECONDS);
       } catch (CancellationException exception) {
         throw cancellationOrClosedException();
       } catch (TimeoutException exception) {
-        responseFuture.cancel(true);
+        future.cancel(true);
         throw new SpeechException.DeadlineExceededException("Synthesis deadline exceeded");
       } catch (InterruptedException exception) {
         Thread.currentThread().interrupt();
-        responseFuture.cancel(true);
+        future.cancel(true);
         throw new SpeechException("Synthesis request was interrupted", exception);
       } catch (ExecutionException exception) {
         Throwable cause = exception.getCause();

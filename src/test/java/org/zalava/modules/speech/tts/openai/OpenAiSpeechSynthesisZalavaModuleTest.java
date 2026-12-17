@@ -107,6 +107,7 @@ class OpenAiSpeechSynthesisZalavaModuleTest {
             "model",
             "voice",
             "instructions",
+            "language",
             "speed",
             "chunkSizeBytes",
             "maxBytes");
@@ -537,6 +538,72 @@ class OpenAiSpeechSynthesisZalavaModuleTest {
       }
     } finally {
       chunkDelayLatch.countDown();
+    }
+  }
+
+  @Test
+  void defaultsToEnglishSupportsLanguageOptionAndRetriesTransient503Once() {
+    byte[] syntheticWav = syntheticAudio(640);
+    AtomicInteger attempts = new AtomicInteger();
+    AtomicInteger firstStatus = new AtomicInteger(503);
+    AtomicReference<String> lastBody = new AtomicReference<>();
+    server.createContext(
+        "/v1/audio/speech",
+        exchange -> {
+          int attempt = attempts.incrementAndGet();
+          lastBody.set(
+              new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+          if (attempt == 1 && firstStatus.get() != 200) {
+            byte[] err = "{\"error\":\"busy\"}".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(firstStatus.get(), err.length);
+            try (OutputStream out = exchange.getResponseBody()) {
+              out.write(err);
+            }
+            return;
+          }
+          exchange.getResponseHeaders().add("Content-Type", "audio/wav");
+          exchange.sendResponseHeaders(200, syntheticWav.length);
+          try (OutputStream out = exchange.getResponseBody()) {
+            out.write(syntheticWav);
+          }
+        });
+
+    ConfigFixture englishDefaultConfig =
+        ConfigFixture.empty().serviceConfiguration(MODULE_ID, Map.of("baseUrl", baseUrl()));
+    try (ServiceFixture services = kit.services(englishDefaultConfig)) {
+      SpeechSynthesis synthesis = services.service(SpeechSynthesis.CONTRACT);
+      try (SpeechSynthesis.SynthesisSession session =
+          synthesis.open(
+              new SpeechSynthesis.Request(
+                  WAV_24K, "Light turned on.", 4096, Duration.ofSeconds(5)))) {
+        assertThat(session.awaitCompletion().totalBytes()).isEqualTo(syntheticWav.length);
+      }
+      assertThat(attempts.get()).isEqualTo(2);
+      assertThat(lastBody.get())
+          .contains(
+              "\"instructions\":\""
+                  + OpenAiSpeechSynthesisConfiguration.DEFAULT_INSTRUCTIONS
+                  + "\"");
+
+      attempts.set(0);
+      firstStatus.set(401);
+      assertThatThrownBy(() -> runSingle(synthesis))
+          .isInstanceOf(SpeechException.ConfigurationException.class);
+      assertThat(attempts.get()).isEqualTo(1);
+    }
+
+    attempts.set(0);
+    firstStatus.set(200);
+    ConfigFixture spanishConfig =
+        ConfigFixture.empty()
+            .serviceConfiguration(MODULE_ID, Map.of("baseUrl", baseUrl(), "language", "es"));
+    try (ServiceFixture services = kit.services(spanishConfig)) {
+      runSingle(services.service(SpeechSynthesis.CONTRACT));
+      assertThat(lastBody.get())
+          .contains(
+              "\"instructions\":\""
+                  + OpenAiSpeechSynthesisConfiguration.SPANISH_INSTRUCTIONS
+                  + "\"");
     }
   }
 
