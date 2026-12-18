@@ -5,6 +5,7 @@ import java.util.Arrays;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.regex.Pattern;
 import org.zalava.api.ZalavaServiceFactoryContext;
 import org.zalava.api.extensions.speech.SpeechException;
 
@@ -24,6 +25,7 @@ record OpenAiSpeechSynthesisConfiguration(
   static final String KEY_MODEL = "model";
   static final String KEY_VOICE = "voice";
   static final String KEY_INSTRUCTIONS = "instructions";
+  static final String KEY_LANGUAGE = "language";
   static final String KEY_SPEED = "speed";
   static final String KEY_CHUNK_SIZE_BYTES = "chunkSizeBytes";
   static final String KEY_MAX_BYTES = "maxBytes";
@@ -31,8 +33,10 @@ record OpenAiSpeechSynthesisConfiguration(
   static final String DEFAULT_BASE_URL = "https://api.openai.com/v1";
   static final String DEFAULT_MODEL = "gpt-4o-mini-tts";
   static final String DEFAULT_VOICE = "coral";
-  static final String DEFAULT_INSTRUCTIONS =
-      "Habla en español de España de forma natural, cercana y concisa.";
+  static final String DEFAULT_LANGUAGE = "en";
+  static final String DEFAULT_INSTRUCTIONS = "Speak clearly, naturally, and concisely.";
+  static final String SPANISH_INSTRUCTIONS =
+      "Habla en español de forma natural, cercana y concisa.";
   static final double MIN_SPEED = 0.25;
   static final double MAX_SPEED = 4.0;
   static final int MIN_CHUNK_SIZE_BYTES = 512;
@@ -42,6 +46,7 @@ record OpenAiSpeechSynthesisConfiguration(
   static final long MAX_ALLOWED_BYTES = 25L * 1024 * 1024;
 
   private static final String SPEECH_PATH = "/audio/speech";
+  private static final Pattern LANGUAGE_PATTERN = Pattern.compile("^[a-z]{2}(-[A-Za-z0-9]{2,8})?$");
 
   static OpenAiSpeechSynthesisConfiguration from(ZalavaServiceFactoryContext context) {
     Map<String, Object> configuration =
@@ -50,7 +55,8 @@ record OpenAiSpeechSynthesisConfiguration(
     Optional<String> apiKey = resolveApiKey(context, configuration);
     String model = nonBlankText(configuration, KEY_MODEL, DEFAULT_MODEL);
     String voice = nonBlankText(configuration, KEY_VOICE, DEFAULT_VOICE);
-    Optional<String> instructions = resolveInstructions(configuration);
+    String language = resolveLanguage(configuration);
+    Optional<String> instructions = resolveInstructions(configuration, language);
     Optional<Double> speed = resolveSpeed(configuration);
     int chunkSizeBytes = resolveChunkSizeBytes(configuration);
     long maxBytes = resolveMaxBytes(configuration);
@@ -128,11 +134,31 @@ record OpenAiSpeechSynthesisConfiguration(
     return Optional.of(secret);
   }
 
-  private static Optional<String> resolveInstructions(Map<String, Object> configuration) {
+  private static String resolveLanguage(Map<String, Object> configuration) {
+    String language = optionalBlankToEmpty(configuration, KEY_LANGUAGE).orElse(DEFAULT_LANGUAGE);
+    if (!LANGUAGE_PATTERN.matcher(language).matches()) {
+      throw new SpeechException.ConfigurationException(
+          "Speech synthesis language must be a valid ISO-639-1 code");
+    }
+    return language;
+  }
+
+  private static Optional<String> resolveInstructions(
+      Map<String, Object> configuration, String language) {
     if (!configuration.containsKey(KEY_INSTRUCTIONS)) {
-      return Optional.of(DEFAULT_INSTRUCTIONS);
+      return Optional.of(defaultInstructionsFor(language));
     }
     return optionalBlankToEmpty(configuration, KEY_INSTRUCTIONS);
+  }
+
+  private static String defaultInstructionsFor(String language) {
+    if ("es".equals(language) || language.startsWith("es-")) {
+      return SPANISH_INSTRUCTIONS;
+    }
+    if ("en".equals(language) || language.startsWith("en-")) {
+      return DEFAULT_INSTRUCTIONS;
+    }
+    return "Speak clearly, naturally, and concisely in language " + language + ".";
   }
 
   private static Optional<Double> resolveSpeed(Map<String, Object> configuration) {

@@ -52,7 +52,12 @@ modules:
               type: string
               title: Speaking instructions
               description: Optional prosody/accent instructions for gpt-4o-mini-tts. Leave blank to omit for models that do not accept instructions.
-              default: Habla en español de España de forma natural, cercana y concisa.
+              default: Speak clearly, naturally, and concisely.
+            language:
+              type: string
+              title: Speaking language
+              description: Default ISO 639-1 language code used for default speaking instructions when instructions is omitted (default en; e.g. es for Spanish).
+              default: en
             speed:
               type: number
               minimum: 0.25
