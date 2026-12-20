@@ -1,14 +1,14 @@
 schemaVersion: 1
 modules:
   - moduleId: zalava-module-speech-tts-openai
-    version: 0.1.0-alpha.1
+    version: 0.1.0-alpha.2
     displayName: OpenAI-Compatible Speech Synthesis
     description: Bounded streaming text-to-speech synthesis targeting OpenAI-compatible /v1/audio/speech endpoints (OpenAI Cloud or local Speaches).
     supportUrl: https://github.com/Zalava/zalava-module-speech-tts-openai
     artifact:
       groupId: org.zalava.modules
       artifactId: zalava-module-speech-tts-openai
-      version: 0.1.0-alpha.1
+      version: 0.1.0-alpha.2
     source:
       repository: https://github.com/Zalava/zalava-module-speech-tts-openai.git
       license: Apache-2.0
